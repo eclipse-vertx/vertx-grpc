@@ -30,6 +30,7 @@ import io.vertx.grpc.common.*;
 import io.vertx.grpc.common.impl.DefaultGrpcCancelFrame;
 import io.vertx.grpc.common.impl.DefaultGrpcHeadersFrame;
 import io.vertx.grpc.common.impl.DefaultGrpcMessageFrame;
+import io.vertx.grpc.common.impl.DefaultGrpcTrailersFrame;
 import io.vertx.grpc.common.impl.GrpcFrame;
 import io.vertx.grpc.common.impl.GrpcHeadersFrame;
 import io.vertx.grpc.common.impl.GrpcStream;
@@ -314,8 +315,17 @@ public class GrpcClientRequestImpl<Req, Resp> extends GrpcWriteStreamBase<GrpcCl
       stream, format, frame.encoding(), maxMessageSize, messageDecoder);
 
     response.invalidMessageHandler(invalidMsg -> {
-      cancel();
-      response.tryFail(invalidMsg);
+      if (invalidMsg instanceof InvalidCompressedFlagException || invalidMsg instanceof UnsupportedMessageEncodingException) {
+        // Spec: the client fails the call with INTERNAL
+        // https://github.com/grpc/grpc/blob/master/doc/compression.md#test-cases
+        // Reported as trailers so status() and statusMessage() show it, then the stream is reset.
+        handleTrailersFrame(new DefaultGrpcTrailersFrame(GrpcStatus.INTERNAL, invalidMsg.getMessage(), MultiMap.caseInsensitiveMultiMap()));
+        handleEnd(null);
+        cancel();
+      } else {
+        cancel();
+        response.tryFail(invalidMsg);
+      }
     });
 
     response.handleHeaders(frame.headers());
