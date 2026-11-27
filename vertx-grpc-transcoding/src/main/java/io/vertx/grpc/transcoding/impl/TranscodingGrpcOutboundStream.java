@@ -51,8 +51,12 @@ public class TranscodingGrpcOutboundStream extends HttpGrpcOutboundStream {
 
   @Override
   public Future<Void> writeEnd() {
-    if (status != GrpcStatus.OK) {
-      httpResponse.setStatusCode(GrpcTranscodingError.fromHttp2Code(status.code).getHttpStatusCode());
+    if (httpResponse.ended()) {
+      // A message that could not be transcoded has answered the call already
+      return context.succeededFuture();
+    }
+    if (status != null && status != GrpcStatus.OK && !httpResponse.headWritten()) {
+      return GrpcTranscodingError.fromHttp2Code(status.code).end(httpResponse, statusMessage);
     }
     return super.writeEnd();
   }
@@ -78,7 +82,7 @@ public class TranscodingGrpcOutboundStream extends HttpGrpcOutboundStream {
       httpResponse.putHeader(HttpHeaders.CONTENT_TYPE, GrpcProtocol.TRANSCODING.mediaType());
       res = httpResponse.write(transcoded);
     } catch (Exception e) {
-      httpResponse.setStatusCode(500).end();
+      GrpcTranscodingError.INTERNAL.end(httpResponse, null);
       res = context.failedFuture(e);
     }
     if (head != null) {
