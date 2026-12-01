@@ -26,6 +26,7 @@ import io.vertx.core.internal.logging.LoggerFactory;
 import io.vertx.grpc.common.*;
 import io.vertx.grpc.common.impl.GrpcMessageDeframer;
 import io.vertx.grpc.common.impl.GrpcMethodCall;
+import io.vertx.grpc.common.impl.Utils;
 import io.vertx.grpc.common.impl.Http2GrpcMessageDeframer;
 import io.vertx.grpc.server.*;
 
@@ -90,6 +91,20 @@ public class GrpcServerImpl implements GrpcServer, Closeable {
     } else {
       log.trace("invalid content-type header " + httpRequest.getHeader(HttpHeaders.CONTENT_TYPE) + ", sending error 415");
       httpRequest.response().setStatusCode(415).end();
+      return;
+    }
+
+    if (details.protocol != GrpcProtocol.TRANSCODING && !Utils.isSupportedEncoding(details.encoding)) {
+      String msg = "grpc-encoding " + details.encoding + " is not supported, supported: " + Utils.IDENTITY + ", " + Utils.GZIP;
+      // Spec: UNIMPLEMENTED, and grpc-accept-encoding must not list the encoding the client used
+      // https://github.com/grpc/grpc/blob/master/doc/compression.md#test-cases
+      httpRequest.response()
+        .setStatusCode(200)
+        .putHeader(HttpHeaders.CONTENT_TYPE, details.protocol.mediaType())
+        .putHeader(GrpcHeaderNames.GRPC_ACCEPT_ENCODING, Utils.GZIP)
+        .putHeader(GrpcHeaderNames.GRPC_STATUS, GrpcStatus.UNIMPLEMENTED.toString())
+        .putHeader(GrpcHeaderNames.GRPC_MESSAGE, Utils.utf8PercentEncode(msg))
+        .end();
       return;
     }
 

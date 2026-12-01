@@ -26,16 +26,22 @@ public class CompressionSpecTest extends ServerTestBase {
 
   @Test
   public void testUnsupportedRequestEncoding() {
-    testUnsupportedRequestEncoding(GrpcMediaType.GRPC);
+    testUnsupportedRequestEncoding(GrpcMediaType.GRPC, compressed());
   }
 
   @Test
   public void testUnsupportedRequestEncodingWeb() {
-    testUnsupportedRequestEncoding(GrpcMediaType.GRPC_WEB_PROTO);
+    testUnsupportedRequestEncoding(GrpcMediaType.GRPC_WEB_PROTO, compressed());
   }
 
-  private void testUnsupportedRequestEncoding(CharSequence contentType) {
-    HttpClientResponse response = call(contentType, "snappy", compressed());
+  @Test
+  public void testUnsupportedRequestEncodingOfUncompressedMessage() {
+    Buffer request = Buffer.buffer(Request.newBuilder().setName("Julien").build().toByteArray());
+    testUnsupportedRequestEncoding(GrpcMediaType.GRPC, Buffer.buffer().appendByte((byte) 0).appendInt(request.length()).appendBuffer(request));
+  }
+
+  private void testUnsupportedRequestEncoding(CharSequence contentType, Buffer frame) {
+    HttpClientResponse response = call(contentType, "snappy", frame);
     assertFalse("The message must not be decoded", decoded.get());
     assertEquals("" + GrpcStatus.UNIMPLEMENTED.code, response.getHeader(GrpcHeaderNames.GRPC_STATUS));
 
@@ -46,14 +52,6 @@ public class CompressionSpecTest extends ServerTestBase {
 
     String accepted = response.getHeader(GrpcHeaderNames.GRPC_ACCEPT_ENCODING);
     assertFalse(accepted, accepted.contains("snappy"));
-  }
-
-  @Test
-  public void testUnsupportedRequestEncodingOfUncompressedMessage() {
-    Buffer request = Buffer.buffer(Request.newBuilder().setName("Julien").build().toByteArray());
-    HttpClientResponse response = call(GrpcMediaType.GRPC, "snappy", Buffer.buffer().appendByte((byte) 0).appendInt(request.length()).appendBuffer(request));
-    assertTrue("The message must be decoded", decoded.get());
-    assertEquals("" + GrpcStatus.OK.code, response.getTrailer("grpc-status"));
   }
 
   @Test

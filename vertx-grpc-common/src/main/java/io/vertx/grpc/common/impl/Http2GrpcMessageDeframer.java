@@ -14,7 +14,6 @@ import io.vertx.core.buffer.Buffer;
 import io.vertx.grpc.common.GrpcMessage;
 import io.vertx.grpc.common.InvalidCompressedFlagException;
 import io.vertx.grpc.common.MessageSizeOverflowException;
-import io.vertx.grpc.common.UnsupportedMessageEncodingException;
 import io.vertx.grpc.common.WireFormat;
 
 /**
@@ -109,12 +108,6 @@ public class Http2GrpcMessageDeframer implements GrpcMessageDeframer {
     // https://github.com/grpc/grpc/blob/master/doc/compression.md#test-cases
     if (compressed && (encoding == null || encoding.equals(Utils.IDENTITY))) {
       return new InvalidCompressedFlagException(encoding);
-    }
-
-    // Only compressed messages are checked, so an unknown grpc-encoding is fine while the messages come uncompressed.
-    // see: grpc-go (rpc_util.go, checkRecvPayload)
-    if (compressed && !encoding.equals(Utils.GZIP)) {
-      return new UnsupportedMessageEncodingException(encoding);
     }
 
     return GrpcMessage.message(compressed ? encoding : Utils.IDENTITY, format, payload);

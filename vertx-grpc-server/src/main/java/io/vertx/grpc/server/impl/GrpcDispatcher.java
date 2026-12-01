@@ -5,13 +5,11 @@ import io.vertx.core.http.HttpConnection;
 import io.vertx.core.internal.ContextInternal;
 import io.vertx.core.spi.context.storage.AccessMode;
 import io.vertx.grpc.common.GrpcCancelFrame;
-import io.vertx.grpc.common.GrpcHeaderNames;
 import io.vertx.grpc.common.GrpcLocal;
 import io.vertx.grpc.common.GrpcMessageDecoder;
 import io.vertx.grpc.common.GrpcStatus;
 import io.vertx.grpc.common.InvalidCompressedFlagException;
 import io.vertx.grpc.common.MessageSizeOverflowException;
-import io.vertx.grpc.common.UnsupportedMessageEncodingException;
 import io.vertx.grpc.common.WireFormat;
 import io.vertx.grpc.common.impl.GrpcFrame;
 import io.vertx.grpc.common.impl.GrpcHeadersFrame;
@@ -19,7 +17,6 @@ import io.vertx.grpc.common.impl.GrpcStream;
 import io.vertx.grpc.common.impl.GrpcMessageFrame;
 import io.vertx.grpc.common.impl.GrpcMethodCall;
 import io.vertx.grpc.server.GrpcProtocol;
-import io.vertx.grpc.common.impl.Utils;
 
 class GrpcDispatcher<Req, Resp> implements Handler<GrpcFrame> {
 
@@ -130,10 +127,6 @@ class GrpcDispatcher<Req, Resp> implements Handler<GrpcFrame> {
       } else if (invalidMsg instanceof InvalidCompressedFlagException) {
         // Spec: INTERNAL https://github.com/grpc/grpc/blob/master/doc/compression.md#test-cases
         grpcRequest.response().status(GrpcStatus.INTERNAL).statusMessage(invalidMsg.getMessage()).end();
-      } else if (invalidMsg instanceof UnsupportedMessageEncodingException) {
-        // Spec: UNIMPLEMENTED, and grpc-accept-encoding must not list the encoding the client used
-        grpcRequest.response().trailers().set(GrpcHeaderNames.GRPC_ACCEPT_ENCODING, Utils.GZIP);
-        grpcRequest.response().status(GrpcStatus.UNIMPLEMENTED).statusMessage(invalidMsg.getMessage()).end();
       } else {
         grpcResponse.cancel();
       }
