@@ -320,11 +320,21 @@ public class GrpcClientRequestImpl<Req, Resp> extends GrpcWriteStreamBase<GrpcCl
   private void handleHeadersFrame(GrpcHeadersFrame frame) {
     WireFormat format = frame.format();
 
+    if (!Utils.isSupportedEncoding(frame.encoding())) {
+      // Spec: the client fails the call with INTERNAL
+      // https://github.com/grpc/grpc/blob/master/doc/compression.md#test-cases
+      String msg = "grpc-encoding " + frame.encoding() + " is not supported, supported: " + Utils.IDENTITY + ", " + Utils.GZIP;
+      handleTrailersFrame(new DefaultGrpcTrailersFrame(GrpcStatus.INTERNAL, msg, frame.metadata()));
+      handleEnd(null);
+      cancel();
+      return;
+    }
+
     response = new GrpcClientResponseImpl<>(context(), GrpcClientRequestImpl.this,
       stream, format, frame.encoding(), maxMessagSize, messageDecoder);
 
     response.invalidMessageHandler(invalidMsg -> {
-      if (invalidMsg instanceof InvalidCompressedFlagException || invalidMsg instanceof UnsupportedMessageEncodingException) {
+      if (invalidMsg instanceof InvalidCompressedFlagException) {
         // Spec: the client fails the call with INTERNAL
         // https://github.com/grpc/grpc/blob/master/doc/compression.md#test-cases
         // Reported as trailers so status() and statusMessage() show it, then the stream is reset.

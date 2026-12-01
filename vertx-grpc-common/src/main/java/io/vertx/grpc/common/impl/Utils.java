@@ -31,6 +31,10 @@ public class Utils {
   public static final String IDENTITY = "identity";
   public static final String GZIP = "gzip";
 
+  public static boolean isSupportedEncoding(String encoding) {
+    return encoding == null || encoding.equals(IDENTITY) || encoding.equals(GZIP);
+  }
+
   public static final BiFunction<Long, Buffer, Buffer> GZIP_DECODER = (max, data) -> {
     int maxAllocation = (int)Math.min(Integer.MAX_VALUE, max);
     EmbeddedChannel channel = new EmbeddedChannel(ZlibCodecFactory.newZlibDecoder(ZlibWrapper.GZIP, maxAllocation));
