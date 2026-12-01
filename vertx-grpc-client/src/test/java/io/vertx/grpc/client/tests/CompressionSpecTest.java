@@ -27,48 +27,27 @@ public class CompressionSpecTest extends ClientTestBase {
 
   @Test
   public void testUnsupportedResponseEncoding() throws Exception {
-    testCall("snappy", "snappy", "identity", "gzip");
+    testCall("snappy", true, "snappy", "identity", "gzip");
   }
 
   @Test
   public void testUnsupportedResponseEncodingOfUncompressedMessage() throws Exception {
-    Buffer reply = Buffer.buffer(Reply.newBuilder().setMessage("Hello Julien").build().toByteArray());
-
-    vertx.createHttpServer().requestHandler(req -> req.body().onSuccess(body -> {
-      req.response().putHeader(HttpHeaders.CONTENT_TYPE, GrpcMediaType.GRPC);
-      req.response().putHeader(GrpcHeaderNames.GRPC_ENCODING, "snappy");
-      req.response().write(Buffer.buffer().appendByte((byte) 0).appendInt(reply.length()).appendBuffer(reply));
-      req.response().putTrailer(GrpcHeaderNames.GRPC_STATUS, "" + GrpcStatus.OK.code);
-      req.response().end();
-    })).listen(port, "localhost").await();
-
-    GrpcClient client = GrpcClient.client(vertx);
-
-    try {
-      GrpcClientRequest<Request, Reply> request = client.request(SocketAddress.inetSocketAddress(port, "localhost"), UNARY).await();
-      request.end(Request.newBuilder().setName("Julien").build());
-      GrpcClientResponse<Request, Reply> response = request.response().await();
-
-      assertEquals("Hello Julien", response.last().await().getMessage());
-      assertEquals(GrpcStatus.OK, response.status());
-    } finally {
-      client.close().await();
-    }
+    testCall("snappy", false, "snappy", "identity", "gzip");
   }
 
   @Test
   public void testCompressedFlagWithoutEncoding() throws Exception {
-    testCall(null, "compressed", "no grpc-encoding");
+    testCall(null, true, "compressed", "no grpc-encoding");
   }
 
   @Test
   public void testCompressedFlagWithIdentityEncoding() throws Exception {
-    testCall("identity", "compressed", "grpc-encoding identity");
+    testCall("identity", true, "compressed", "grpc-encoding identity");
   }
 
-  private void testCall(String encoding, String... described) throws Exception {
+  private void testCall(String encoding, boolean compressed, String... described) throws Exception {
     Promise<Void> reset = Promise.promise();
-    Buffer payload = Buffer.buffer("compressed");
+    Buffer payload = compressed ? Buffer.buffer("compressed") : Buffer.buffer(Reply.newBuilder().setMessage("Hello Julien").build().toByteArray());
 
     vertx.createHttpServer().requestHandler(req -> req.body().onSuccess(body -> {
       req.response().exceptionHandler(err -> {
@@ -80,7 +59,7 @@ public class CompressionSpecTest extends ClientTestBase {
       if (encoding != null) {
         req.response().putHeader(GrpcHeaderNames.GRPC_ENCODING, encoding);
       }
-      req.response().write(Buffer.buffer().appendByte((byte) 1).appendInt(payload.length()).appendBuffer(payload));
+      req.response().write(Buffer.buffer().appendByte((byte) (compressed ? 1 : 0)).appendInt(payload.length()).appendBuffer(payload));
     })).listen(port, "localhost").await();
 
     AtomicBoolean decoded = new AtomicBoolean();

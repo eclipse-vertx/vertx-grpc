@@ -3,6 +3,7 @@ package io.vertx.grpc.server.impl;
 import io.vertx.core.http.HttpHeaders;
 import io.vertx.core.http.HttpServerRequest;
 import io.vertx.core.http.HttpVersion;
+import io.vertx.grpc.common.GrpcHeaderNames;
 import io.vertx.grpc.common.WireFormat;
 import io.vertx.grpc.server.GrpcProtocol;
 
@@ -17,7 +18,10 @@ final class GrpcServerRequestInspector {
   }
 
   public static RequestInspectionDetails inspect(HttpServerRequest request) {
-    RequestInspectionDetailsBuilder builder = new RequestInspectionDetailsBuilder().version(request.version());
+    RequestInspectionDetailsBuilder builder = new RequestInspectionDetailsBuilder()
+      .version(request.version())
+      .encoding(request.getHeader(GrpcHeaderNames.GRPC_ENCODING));
+
     if (!determineContentType(request.getHeader(HttpHeaders.CONTENT_TYPE), builder)) {
       return null;
     }
@@ -65,11 +69,13 @@ final class GrpcServerRequestInspector {
     final HttpVersion version;
     final GrpcProtocol protocol;
     final WireFormat format;
+    final String encoding;
 
-    private RequestInspectionDetails(HttpVersion version, GrpcProtocol protocol, WireFormat format) {
+    private RequestInspectionDetails(HttpVersion version, GrpcProtocol protocol, WireFormat format, String encoding) {
       this.version = version;
       this.protocol = protocol;
       this.format = format;
+      this.encoding = encoding;
     }
   }
 
@@ -77,6 +83,7 @@ final class GrpcServerRequestInspector {
     private HttpVersion version;
     private GrpcProtocol protocol;
     private WireFormat format;
+    private String encoding;
 
     RequestInspectionDetailsBuilder() {
     }
@@ -96,8 +103,13 @@ final class GrpcServerRequestInspector {
       return this;
     }
 
+    RequestInspectionDetailsBuilder encoding(String encoding) {
+      this.encoding = encoding;
+      return this;
+    }
+
     RequestInspectionDetails build() {
-      return new RequestInspectionDetails(version, protocol, format);
+      return new RequestInspectionDetails(version, protocol, format, encoding);
     }
   }
 }
