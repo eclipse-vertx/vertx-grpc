@@ -53,6 +53,7 @@ public abstract class ServerTestBase extends GrpcTestBase {
   public static final ServiceMethod<Empty, Empty> EMPTY_CALL = ServiceMethod.server(TEST_SERVICE_NAME, "EmptyCall", EMPTY_ENCODER, EMPTY_DECODER);
   public static final ServiceMethod<EchoRequest, EchoResponse> UNARY_CALL = ServiceMethod.server(TEST_SERVICE_NAME, "UnaryCall", ECHO_RESPONSE_ENCODER, ECHO_REQUEST_DECODER);
   public static final ServiceMethod<StreamingRequest, StreamingResponse> STREAMING_CALL = ServiceMethod.server(TEST_SERVICE_NAME, "StreamingCall", STREAMING_RESPONSE_ENCODER, STREAMING_REQUEST_DECODER);
+  public static final ServiceMethod<EchoRequest, EchoResponse> CONCAT_CALL = ServiceMethod.server(TEST_SERVICE_NAME, "ConcatCall", ECHO_RESPONSE_ENCODER, ECHO_REQUEST_DECODER);
 
   private static final String TEST_SERVICE = "/io.vertx.grpcweb.TestService";
 
@@ -94,7 +95,7 @@ public abstract class ServerTestBase extends GrpcTestBase {
   @Override
   public void setUp(TestContext should) {
     super.setUp(should);
-    httpClient = vertx.createHttpClient(new HttpClientOptions().setDefaultPort(port));
+    httpClient = vertx.createHttpClient(httpClientOptions().setDefaultPort(port));
     GrpcServer grpcServer = GrpcServer.server(vertx, new GrpcServerOptions());
     grpcServer.callHandler(EMPTY_CALL, request -> {
       copyHeaders(request.headers(), request.response().headers());
@@ -146,6 +147,11 @@ public abstract class ServerTestBase extends GrpcTestBase {
         response.end();
       });
     });
+    grpcServer.callHandler(CONCAT_CALL, request -> {
+      StringBuilder payloads = new StringBuilder();
+      request.handler(requestMsg -> payloads.append(requestMsg.getPayload()));
+      request.endHandler(v -> request.response().end(EchoResponse.newBuilder().setPayload(payloads.toString()).build()));
+    });
     httpServer = vertx.createHttpServer(new HttpServerOptions().setPort(port)).requestHandler(grpcServer);
     httpServer.listen().onComplete(should.asyncAssertSuccess());
   }
@@ -171,6 +177,10 @@ public abstract class ServerTestBase extends GrpcTestBase {
         dst.set(key, src.get(key));
       }
     }
+  }
+
+  protected HttpClientOptions httpClientOptions() {
+    return new HttpClientOptions();
   }
 
   protected abstract MultiMap requestHeaders();
@@ -451,6 +461,53 @@ public abstract class ServerTestBase extends GrpcTestBase {
         len = trailer.getInt(1);
         // TODO incorrect order
 //        assertEquals(TRAILERS_AND_STATUS, trailer.getBuffer(PREFIX_SIZE, PREFIX_SIZE + len).toString());
+
+      });
+    }));
+  }
+
+  @Test
+  public void testClientSideStreaming(TestContext should) {
+    Random rnd = ThreadLocalRandom.current();
+    List<String> payloads = Arrays.asList("foo", "barbaz", IntStream.range(0, 1024).mapToObj(i -> "x").collect(joining()), "");
+    httpClient.request(HttpMethod.POST, TEST_SERVICE + "/ConcatCall").compose(req -> {
+      req.setChunked(true);
+      req.headers().addAll(requestHeaders());
+      Buffer buffer = Buffer.buffer();
+      for (String payload : payloads) {
+        buffer.appendBuffer(encode(EchoRequest.newBuilder().setPayload(payload).build()));
+      }
+      // Make sure the server will get blocks of arbitrary size
+      int length = buffer.length();
+      for (int pos = 0, written; pos < length; pos += written) {
+        written = Math.min(length - pos, 1 + rnd.nextInt(64));
+        req.write(buffer.getBuffer(pos, pos + written));
+      }
+      req.end();
+      return req.response().compose(response -> response.body().map(response));
+    }).onComplete(should.asyncAssertSuccess(response -> {
+      should.verify(v -> {
+
+        assertEquals(200, response.statusCode());
+        MultiMap headers = response.headers();
+        assertTrue(headers.contains(CONTENT_TYPE, responseContentType(), true));
+
+        Buffer body = decodeBody(response.body().result());
+        int pos = 0;
+
+        Buffer prefix = body.getBuffer(pos, PREFIX_SIZE);
+        assertEquals(0x00, prefix.getUnsignedByte(0)); // Uncompressed message
+        int len = prefix.getInt(1);
+        pos += PREFIX_SIZE;
+
+        EchoResponse echoResponse = parseEchoResponse(body.getBuffer(pos, pos + len));
+        assertEquals(String.join("", payloads), echoResponse.getPayload());
+        pos += len;
+
+        Buffer trailer = body.getBuffer(pos, body.length());
+        assertEquals(0x80, trailer.getUnsignedByte(0)); // Uncompressed trailer
+        len = trailer.getInt(1);
+        assertEquals(STATUS_OK, trailer.getBuffer(PREFIX_SIZE, PREFIX_SIZE + len).toString());
 
       });
     }));

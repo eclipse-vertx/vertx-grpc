@@ -29,8 +29,6 @@ import java.util.*;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
-import static io.vertx.core.http.HttpHeaders.CONTENT_TYPE;
-
 /**
  * @author <a href="mailto:julien@julienviet.com">Julien Viet</a>
  */
@@ -373,12 +371,9 @@ public class GrpcServerImpl implements GrpcServer, Closeable {
           if (!httpRequest.path().equals("/" + fullMethodName)) {
             return null;
           }
-          GrpcMessageDeframer deframer;
-          if (httpRequest.version() != HttpVersion.HTTP_2 && GrpcMediaType.isGrpcWebText(httpRequest.getHeader(CONTENT_TYPE))) {
-            deframer  = new TextMessageDeframer();
-          } else {
-            deframer  = new Http2GrpcMessageDeframer(encoding, format);
-          }
+          GrpcMessageDeframer deframer = protocol == GrpcProtocol.WEB_TEXT
+            ? new TextMessageDeframer(encoding, format)
+            : new Http2GrpcMessageDeframer(encoding, format);
           outboundInvoker = new WebGrpcOutboundStream(httpRequest, protocol, deframer);
           break;
         case TRANSCODING:
