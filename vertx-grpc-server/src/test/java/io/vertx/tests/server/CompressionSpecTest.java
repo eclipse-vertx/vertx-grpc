@@ -3,7 +3,6 @@ package io.vertx.tests.server;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.*;
 import io.vertx.grpc.common.GrpcHeaderNames;
-import io.vertx.grpc.common.GrpcMediaType;
 import io.vertx.grpc.common.GrpcStatus;
 import io.vertx.tests.common.grpc.Reply;
 import io.vertx.tests.common.grpc.Request;
@@ -26,21 +25,21 @@ public class CompressionSpecTest extends ServerTestBase {
 
   @Test
   public void testUnsupportedRequestEncoding() {
-    testUnsupportedRequestEncoding(GrpcMediaType.GRPC, compressed());
+    testUnsupportedRequestEncoding("application/grpc", compressed());
   }
 
   @Test
   public void testUnsupportedRequestEncodingWeb() {
-    testUnsupportedRequestEncoding(GrpcMediaType.GRPC_WEB_PROTO, compressed());
+    testUnsupportedRequestEncoding("application/grpc-web+proto", compressed());
   }
 
   @Test
   public void testUnsupportedRequestEncodingOfUncompressedMessage() {
     Buffer request = Buffer.buffer(Request.newBuilder().setName("Julien").build().toByteArray());
-    testUnsupportedRequestEncoding(GrpcMediaType.GRPC, Buffer.buffer().appendByte((byte) 0).appendInt(request.length()).appendBuffer(request));
+    testUnsupportedRequestEncoding("application/grpc", Buffer.buffer().appendByte((byte) 0).appendInt(request.length()).appendBuffer(request));
   }
 
-  private void testUnsupportedRequestEncoding(CharSequence contentType, Buffer frame) {
+  private void testUnsupportedRequestEncoding(String contentType, Buffer frame) {
     HttpClientResponse response = call(contentType, "snappy", frame);
     assertFalse("The message must not be decoded", decoded.get());
     assertEquals("" + GrpcStatus.UNIMPLEMENTED.code, response.getHeader(GrpcHeaderNames.GRPC_STATUS));
@@ -65,7 +64,7 @@ public class CompressionSpecTest extends ServerTestBase {
   }
 
   private void testCompressedFlag(String encoding, String described) {
-    HttpClientResponse response = call(GrpcMediaType.GRPC, encoding, compressed());
+    HttpClientResponse response = call("application/grpc", encoding, compressed());
     assertFalse("The message must not be decoded", decoded.get());
     assertEquals("" + GrpcStatus.INTERNAL.code, response.getHeader(GrpcHeaderNames.GRPC_STATUS));
     String message = message(response);
@@ -78,7 +77,7 @@ public class CompressionSpecTest extends ServerTestBase {
     return Buffer.buffer().appendByte((byte) 1).appendInt(payload.length()).appendBuffer(payload);
   }
 
-  private HttpClientResponse call(CharSequence contentType, String encoding, Buffer frame) {
+  private HttpClientResponse call(String contentType, String encoding, Buffer frame) {
     startServer(GrpcServer.server(vertx).callHandler(UNARY, call -> call.handler(request -> {
       decoded.set(true);
       call.response().end(Reply.newBuilder().setMessage("Hello " + request.getName()).build());

@@ -94,10 +94,8 @@ public class GrpcServerImpl implements GrpcServer, Closeable {
       return;
     }
 
-    if (details.protocol != GrpcProtocol.TRANSCODING && !Utils.isSupportedEncoding(details.encoding)) {
+    if (details.protocol != GrpcProtocol.TRANSCODING && !Utils.isEncodingSupported(details.encoding)) {
       String msg = "grpc-encoding " + details.encoding + " is not supported, supported: " + Utils.IDENTITY + ", " + Utils.GZIP;
-      // Spec: UNIMPLEMENTED, and grpc-accept-encoding must not list the encoding the client used
-      // https://github.com/grpc/grpc/blob/master/doc/compression.md#test-cases
       httpRequest.response()
         .setStatusCode(200)
         .putHeader(HttpHeaders.CONTENT_TYPE, details.protocol.mediaType())

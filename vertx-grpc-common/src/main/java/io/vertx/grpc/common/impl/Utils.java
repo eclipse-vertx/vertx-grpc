@@ -31,7 +31,7 @@ public class Utils {
   public static final String IDENTITY = "identity";
   public static final String GZIP = "gzip";
 
-  public static boolean isSupportedEncoding(String encoding) {
+  public static boolean isEncodingSupported(String encoding) {
     return encoding == null || encoding.equals(IDENTITY) || encoding.equals(GZIP);
   }
 
