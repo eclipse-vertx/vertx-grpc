@@ -101,8 +101,7 @@ public class GrpcDispatcher<Req, Resp> implements Handler<GrpcFrame> {
     grpcRequest.invalidMessageHandler(invalidMsg -> {
       if (invalidMsg instanceof MessageSizeOverflowException) {
         grpcRequest.response().status(GrpcStatus.RESOURCE_EXHAUSTED).end();
-      } else if (invalidMsg instanceof InvalidCompressedFlagException) {
-        // Spec: INTERNAL https://github.com/grpc/grpc/blob/master/doc/compression.md#test-cases
+      } else if (invalidMsg instanceof InvalidMessageCompressedFlagException) {
         grpcRequest.response().status(GrpcStatus.INTERNAL).statusMessage(invalidMsg.getMessage()).end();
       } else {
         grpcResponse.cancel();
