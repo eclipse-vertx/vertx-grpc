@@ -205,6 +205,12 @@ public class GrpcIoServiceBridgeImpl implements GrpcIoServiceBridge {
           handleCancel();
         }
       });
+      // Once the request has ended, only the response reports the connection close
+      req.response().exceptionHandler(err -> {
+        if (err instanceof HttpClosedException) {
+          handleCancel();
+        }
+      });
       writeAdapter.init(req.response(), req.format(), new BridgeMessageEncoder<>(methodDef.getMethodDescriptor().getResponseMarshaller(), compressor));
     }
 
