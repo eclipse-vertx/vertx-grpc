@@ -167,7 +167,9 @@ public class GrpcIoServiceBridgeImpl implements GrpcIoServiceBridge {
           try {
             listener.onHalfClose();
           } finally {
-            context.detach(previous);
+            if (!closed) {
+              context.detach(previous);
+            }
           }
         }
         @Override
@@ -211,9 +213,11 @@ public class GrpcIoServiceBridgeImpl implements GrpcIoServiceBridge {
     private void handleCancel() {
       if (!closed && !cancelled) {
         cancelled = true;
+        Context previous = context.attach();
         try {
           listener.onCancel();
         } finally {
+          context.detach(previous);
           context.cancel(Status.CANCELLED.asException());
         }
       }
