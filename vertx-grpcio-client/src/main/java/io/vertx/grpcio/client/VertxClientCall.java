@@ -33,7 +33,6 @@ import io.vertx.grpcio.common.impl.WriteStreamAdapter;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 class VertxClientCall<RequestT, ResponseT> extends ClientCall<RequestT, ResponseT> {
 
@@ -228,13 +227,9 @@ class VertxClientCall<RequestT, ResponseT> extends ClientCall<RequestT, Response
       task.run();
       return null;
     }, false);
-    AtomicBoolean done = new AtomicBoolean();
     CallCredentials.MetadataApplier applier = new CallCredentials.MetadataApplier() {
       @Override
       public void apply(Metadata credentialHeaders) {
-        if (!done.compareAndSet(false, true)) {
-          throw new IllegalStateException("apply() or fail() already called");
-        }
         headers.merge(credentialHeaders);
         promise.complete(request);
       }
@@ -243,16 +238,13 @@ class VertxClientCall<RequestT, ResponseT> extends ClientCall<RequestT, Response
         if (status.isOk()) {
           throw new IllegalArgumentException("Cannot fail with OK status");
         }
-        if (!done.compareAndSet(false, true)) {
-          throw new IllegalStateException("apply() or fail() already called");
-        }
         promise.fail(status.asException());
       }
     };
     try {
       credentials.applyRequestMetadata(requestInfo, appExecutor, applier);
     } catch (Throwable t) {
-      if (!done.get()) {
+      if (!promise.future().isComplete()) {
         applier.fail(Status.UNAUTHENTICATED.withDescription("Credentials should use fail() instead of throwing exceptions").withCause(t));
       }
     }

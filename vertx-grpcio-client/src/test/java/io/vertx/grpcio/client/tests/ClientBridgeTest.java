@@ -784,6 +784,7 @@ public class ClientBridgeTest extends ClientTest {
 
   @Test
   public void testCallCredentialsAppliedLaterOnWorker(TestContext should) throws Exception {
+    List<String> expected = IntStream.range(0, NUM_ITEMS).mapToObj(val -> "the-value-" + val).collect(Collectors.toList());
     AtomicInteger calls = new AtomicInteger();
     startServer(new TestServiceGrpc.TestServiceImplBase() {
       @Override
@@ -800,7 +801,6 @@ public class ClientBridgeTest extends ClientTest {
           }
           @Override
           public void onCompleted() {
-            List<String> expected = IntStream.rangeClosed(0, NUM_ITEMS - 1).mapToObj(val -> "the-value-" + val).collect(Collectors.toList());
             should.assertEquals(expected, items);
             responseObserver.onNext(Empty.getDefaultInstance());
             responseObserver.onCompleted();
@@ -844,8 +844,8 @@ public class ClientBridgeTest extends ClientTest {
       }
     });
     // Sent before the credentials are applied
-    for (int i = 0; i < NUM_ITEMS; i++) {
-      items.onNext(Request.newBuilder().setName("the-value-" + i).build());
+    for (String item : expected) {
+      items.onNext(Request.newBuilder().setName(item).build());
     }
     items.onCompleted();
   }
