@@ -18,8 +18,10 @@ import io.vertx.grpc.common.impl.Http2GrpcMessageDeframer;
  * binary body. A body can therefore carry any number of messages, over any HTTP version, and messages are delivered
  * as soon as they are decoded instead of when the body ends.</p>
  *
- * <p>Two properties of the base64 text shape the decoding:</p>
+ * <p>Three properties of the base64 text shape the decoding:</p>
  * <ul>
+ *   <li>The text may contain whitespace, e.g. line breaks, anywhere. It carries no data and is dropped before
+ *   anything else, so that the points below only deal with base64 characters.</li>
  *   <li>Base64 encodes 3 bytes as 4 characters, and the body arrives in chunks of arbitrary size. Only whole groups
  *   of 4 characters are decoded; a chunk's trailing 1 to 3 characters are kept until the next chunk completes them.</li>
  *   <li>A sender may encode the body piece by piece (e.g. one message at a time) and concatenate the results. Each
@@ -47,7 +49,13 @@ class TextMessageDeframer implements GrpcMessageDeframer {
   @Override
   public void update(Buffer chunk) {
     if (pending != null) {
-      pending.appendBuffer(chunk);
+      // Append the chunk without its whitespace
+      for (int idx = 0; idx < chunk.length(); idx++) {
+        byte c = chunk.getByte(idx);
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') {
+          pending.appendByte(c);
+        }
+      }
       // Decode the longest prefix made of whole 4 character groups (length rounded down to a multiple of 4)
       decode(pending.length() & ~3);
     }

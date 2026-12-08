@@ -55,7 +55,7 @@ public abstract class ServerTestBase extends GrpcTestBase {
   public static final ServiceMethod<StreamingRequest, StreamingResponse> STREAMING_CALL = ServiceMethod.server(TEST_SERVICE_NAME, "StreamingCall", STREAMING_RESPONSE_ENCODER, STREAMING_REQUEST_DECODER);
   public static final ServiceMethod<EchoRequest, EchoResponse> CONCAT_CALL = ServiceMethod.server(TEST_SERVICE_NAME, "ConcatCall", ECHO_RESPONSE_ENCODER, ECHO_REQUEST_DECODER);
 
-  private static final String TEST_SERVICE = "/io.vertx.grpcweb.TestService";
+  protected static final String TEST_SERVICE = "/io.vertx.grpcweb.TestService";
 
   private static final CharSequence HEADER_TEXT_KEY = HttpHeaders.createOptimized("x-header-text-key");
   private static final CharSequence HEADER_TEXT_VALUE = HttpHeaders.createOptimized("header_text_value");
@@ -80,16 +80,16 @@ public abstract class ServerTestBase extends GrpcTestBase {
 
   private static final String GRPC_STATUS = "grpc-status";
   private static final String GRPC_MESSAGE = "grpc-message";
-  private static final String STATUS_OK = GRPC_STATUS + ":" + 0 + "\r\n";
+  protected static final String STATUS_OK = GRPC_STATUS + ":" + 0 + "\r\n";
   private static final String TRAILERS_AND_STATUS = STATUS_OK +
                                                     TRAILER_TEXT_KEY + ":" + TRAILER_TEXT_VALUE + "\r\n" +
                                                     TRAILER_BIN_KEY + ":" + TRAILER_BIN_VALUE + "\r\n";
 
   private static final Empty EMPTY_DEFAULT_INSTANCE = Empty.getDefaultInstance();
 
-  private static final int PREFIX_SIZE = 5;
+  protected static final int PREFIX_SIZE = 5;
 
-  private HttpClient httpClient;
+  protected HttpClient httpClient;
   private HttpServer httpServer;
 
   @Override
@@ -514,6 +514,34 @@ public abstract class ServerTestBase extends GrpcTestBase {
   }
 
   @Test
+  public void testEmptyBody(TestContext should) {
+    httpClient.request(HttpMethod.POST, TEST_SERVICE + "/ConcatCall").compose(req -> {
+      req.headers().addAll(requestHeaders());
+      return req.send().compose(response -> response.body().map(response));
+    }).onComplete(should.asyncAssertSuccess(response -> {
+      should.verify(v -> {
+
+        assertEquals(200, response.statusCode());
+        MultiMap headers = response.headers();
+        assertTrue(headers.contains(CONTENT_TYPE, responseContentType(), true));
+
+        Buffer body = decodeBody(response.body().result());
+        int pos = 0;
+
+        Buffer prefix = body.getBuffer(pos, PREFIX_SIZE);
+        assertEquals(0x00, prefix.getUnsignedByte(0)); // Uncompressed message
+        assertEquals(0, prefix.getInt(1)); // No request message, the concatenated payload is empty
+        pos += PREFIX_SIZE;
+
+        Buffer trailer = body.getBuffer(pos, body.length());
+        assertEquals(0x80, trailer.getUnsignedByte(0)); // Uncompressed trailer
+        int len = trailer.getInt(1);
+        assertEquals(STATUS_OK, trailer.getBuffer(PREFIX_SIZE, PREFIX_SIZE + len).toString());
+      });
+    }));
+  }
+
+  @Test
   public void testTrailersOnly(TestContext should) {
     httpClient.request(HttpMethod.POST, TEST_SERVICE + "/UnaryCall").compose(req -> {
       req.headers()
@@ -558,7 +586,7 @@ public abstract class ServerTestBase extends GrpcTestBase {
     return DefaultGrpcMessage.encode(GrpcMessage.message("identity", Buffer.buffer(message.toByteArray())));
   }
 
-  private static EchoResponse parseEchoResponse(Buffer buffer) {
+  protected static EchoResponse parseEchoResponse(Buffer buffer) {
     try {
       return EchoResponse.parseFrom(buffer.getBytes());
     } catch (InvalidProtocolBufferException e) {
