@@ -39,12 +39,15 @@ public class GrpcIoClientChannel extends io.grpc.Channel {
   }
 
   private GrpcClientRequestProvider invoker;
+  private final String serverAuthority;
 
   public GrpcIoClientChannel(GrpcClientRequestProvider invoker) {
     this.invoker = invoker;
+    this.serverAuthority = null;
   }
 
   public GrpcIoClientChannel(GrpcClient client, SocketAddress server) {
+    this.serverAuthority = server.isInetSocket() ? server.host() + ":" + server.port() : null;
     this.invoker = new GrpcClientRequestProvider() {
       @Override
       public <Req, Resp> Future<GrpcClientRequest<Req, Resp>> request(ServiceMethod<Resp, Req> method) {
@@ -75,7 +78,8 @@ public class GrpcIoClientChannel extends io.grpc.Channel {
     if (contextDeadline != null && (deadline == null || contextDeadline.isBefore(deadline))) {
       deadline = contextDeadline;
     }
-    return new VertxClientCall<>(invoker, serviceMethod, exec, methodDescriptor, encoding, compressor, deadline);
+    String authority = callOptions.getAuthority() != null ? callOptions.getAuthority() : serverAuthority;
+    return new VertxClientCall<>(invoker, serviceMethod, exec, methodDescriptor, callOptions, authority, encoding, compressor, deadline);
   }
 
   @Override
