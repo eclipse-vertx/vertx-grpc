@@ -26,9 +26,9 @@ import io.grpc.ServerMethodDefinition;
 import io.grpc.ServerServiceDefinition;
 import io.grpc.Status;
 import io.grpc.protobuf.ProtoServiceDescriptorSupplier;
+import io.vertx.core.Future;
 import io.vertx.core.Handler;
 import io.vertx.core.Vertx;
-import io.vertx.core.http.HttpClosedException;
 import io.vertx.core.http.HttpConnection;
 import io.vertx.core.http.HttpHeaders;
 import io.vertx.core.net.SocketAddress;
@@ -146,6 +146,7 @@ public class GrpcIoServiceBridgeImpl implements GrpcIoServiceBridge {
     private Compressor compressor;
     private boolean halfClosed;
     private boolean closed;
+    private boolean responseEnded;
     private boolean cancelled;
     private int messagesSent;
     private final Attributes attributes;
@@ -198,18 +199,15 @@ public class GrpcIoServiceBridgeImpl implements GrpcIoServiceBridge {
 
     void initWriteSide(ServerCall.Listener<Req> listener) {
       this.listener = listener;
-      // Any stream reset or connection close terminates the call
+      // Any failure before the response has ended cancels the call
       req.errorHandler(error -> handleCancel());
-      req.exceptionHandler(err -> {
-        if (err instanceof HttpClosedException) {
-          handleCancel();
-        }
-      });
+      req.exceptionHandler(err -> handleCancel());
+      req.response().exceptionHandler(err -> handleCancel());
       writeAdapter.init(req.response(), req.format(), new BridgeMessageEncoder<>(methodDef.getMethodDescriptor().getResponseMarshaller(), compressor));
     }
 
     private void handleCancel() {
-      if (!closed && !cancelled) {
+      if (!responseEnded && !cancelled) {
         cancelled = true;
         try {
           listener.onCancel();
@@ -282,20 +280,30 @@ public class GrpcIoServiceBridgeImpl implements GrpcIoServiceBridge {
       closed = true;
       readAdapter.request(Integer.MAX_VALUE);
       GrpcServerResponse<Req, Resp> response = req.response();
+      Future<Void> end;
       if (status == Status.OK && methodDef.getMethodDescriptor().getType().serverSendsOneMessage() && messagesSent == 0) {
-        response.status(GrpcStatus.UNAVAILABLE).end();
+        end = response.status(GrpcStatus.UNAVAILABLE).end();
       } else {
         io.vertx.grpcio.common.impl.Utils.writeMetadata(trailers, response.trailers());
         response.status(GrpcStatus.valueOf(status.getCode().value()));
         response.statusMessage(status.getDescription());
-        response.end();
+        end = response.end();
       }
-      try {
-        listener.onComplete();
-      } finally {
-        // Release the context (and its deadline timer) now that the call is over
-        context.cancel(null);
-      }
+      end.onComplete(ar -> {
+        if (ar.failed()) {
+          handleCancel();
+          return;
+        }
+        responseEnded = true;
+        if (!cancelled) {
+          try {
+            listener.onComplete();
+          } finally {
+            // Release the context (and its deadline timer) now that the call is over
+            context.cancel(null);
+          }
+        }
+      });
     }
 
     @Override

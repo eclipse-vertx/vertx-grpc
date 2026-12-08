@@ -15,6 +15,7 @@ import io.grpc.stub.ServerCallStreamObserver;
 import io.grpc.stub.ServerCalls;
 import io.grpc.stub.StreamObserver;
 import io.vertx.core.Handler;
+import io.vertx.core.buffer.Buffer;
 import io.vertx.core.Vertx;
 import io.vertx.core.http.HttpClient;
 import io.vertx.core.http.HttpClientOptions;
@@ -883,7 +884,26 @@ public class ServerBridgeTest extends ServerTest {
     testContextCancelledOnAbort(should, req -> req.connection().close());
   }
 
+  @Test
+  public void testContextCancelledOnConnectionCloseAfterRequestEnded(TestContext should) throws Exception {
+    testContextCancelledOnAbort(should, req -> req.connection().close(), true);
+  }
+
+  @Test
+  public void testContextCancelledOnHttp1ConnectionCloseAfterGrpcWebRequestEnded(TestContext should) throws Exception {
+    testContextCancelledOnAbort(should, req -> req.connection().close(), true, HttpVersion.HTTP_1_1, "application/grpc-web+proto");
+  }
+
   private void testContextCancelledOnAbort(TestContext should, Handler<HttpClientRequest> abort) throws Exception {
+    testContextCancelledOnAbort(should, abort, false);
+  }
+
+  private void testContextCancelledOnAbort(TestContext should, Handler<HttpClientRequest> abort, boolean endRequest) throws Exception {
+    testContextCancelledOnAbort(should, abort, endRequest, HttpVersion.HTTP_2, "application/grpc");
+  }
+
+  private void testContextCancelledOnAbort(TestContext should, Handler<HttpClientRequest> abort, boolean endRequest,
+                                           HttpVersion version, String contentType) throws Exception {
     Async received = should.async();
     Async cancelled = should.async(2);
     TestServiceGrpc.TestServiceImplBase impl = new TestServiceGrpc.TestServiceImplBase() {
@@ -901,8 +921,17 @@ public class ServerBridgeTest extends ServerTest {
           should.assertEquals(Status.Code.CANCELLED, ((StatusException) cause).getStatus().getCode());
           cancelled.countDown();
         }, Runnable::run);
-        received.complete();
+        if (!endRequest) {
+          received.complete();
+        }
         return new ForwardingServerCallListener.SimpleForwardingServerCallListener<ReqT>(next.startCall(call, headers)) {
+          @Override
+          public void onHalfClose() {
+            super.onHalfClose();
+            if (endRequest) {
+              received.complete();
+            }
+          }
           @Override
           public void onCancel() {
             cancelled.countDown();
@@ -919,12 +948,17 @@ public class ServerBridgeTest extends ServerTest {
 
     HttpClient client = vertx.createHttpClient(new HttpClientOptions()
       .setHttp2ClearTextUpgrade(false)
-      .setProtocolVersion(HttpVersion.HTTP_2));
+      .setProtocolVersion(version));
     HttpClientRequest req = client.request(HttpMethod.POST, port, "localhost", "/io.vertx.grpc.common.tests.tests.TestService/Unary")
       .await(5, TimeUnit.SECONDS);
     req.putHeader(GrpcHeaderNames.GRPC_TIMEOUT, "30S");
-    req.putHeader(HttpHeaders.CONTENT_TYPE, "application/grpc");
-    req.sendHead();
+    req.putHeader(HttpHeaders.CONTENT_TYPE, contentType);
+    if (endRequest) {
+      byte[] message = Request.newBuilder().setName("Julien").build().toByteArray();
+      req.end(Buffer.buffer().appendByte((byte) 0).appendInt(message.length).appendBytes(message));
+    } else {
+      req.sendHead();
+    }
     received.awaitSuccess(5_000);
     abort.handle(req);
     cancelled.awaitSuccess(5_000);
