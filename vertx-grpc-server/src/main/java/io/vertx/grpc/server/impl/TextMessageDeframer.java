@@ -49,13 +49,7 @@ class TextMessageDeframer implements GrpcMessageDeframer {
   @Override
   public void update(Buffer chunk) {
     if (pending != null) {
-      // Append the chunk without its whitespace
-      for (int idx = 0; idx < chunk.length(); idx++) {
-        byte c = chunk.getByte(idx);
-        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') {
-          pending.appendByte(c);
-        }
-      }
+      appendBase64(chunk);
       // Decode the longest prefix made of whole 4 character groups (length rounded down to a multiple of 4)
       decode(pending.length() & ~3);
     }
@@ -68,6 +62,26 @@ class TextMessageDeframer implements GrpcMessageDeframer {
       decode(pending.length());
     }
     deframer.end();
+  }
+
+  /**
+   * Append the base64 characters of {@code chunk} to {@link #pending}, skipping whitespace.
+   */
+  private void appendBase64(Buffer chunk) {
+    int len = chunk.length();
+    int start = 0;
+    for (int idx = 0; idx < len; idx++) {
+      byte c = chunk.getByte(idx);
+      if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+        if (idx > start) {
+          pending.appendBuffer(chunk, start, idx - start);
+        }
+        start = idx + 1;
+      }
+    }
+    if (start < len) {
+      pending.appendBuffer(chunk, start, len - start);
+    }
   }
 
   /**
