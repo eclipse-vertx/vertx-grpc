@@ -96,6 +96,18 @@ public class GrpcServerImpl implements GrpcServer, Closeable {
       return;
     }
 
+    if (details.protocol != GrpcProtocol.TRANSCODING && !Utils.isEncodingSupported(details.encoding)) {
+      String msg = "grpc-encoding " + details.encoding + " is not supported, supported: " + Utils.IDENTITY + ", " + Utils.GZIP;
+      httpRequest.response()
+        .setStatusCode(200)
+        .putHeader(HttpHeaders.CONTENT_TYPE, details.protocol.mediaType())
+        .putHeader(GrpcHeaderNames.GRPC_ACCEPT_ENCODING, Utils.GZIP)
+        .putHeader(GrpcHeaderNames.GRPC_STATUS, GrpcStatus.UNIMPLEMENTED.toString())
+        .putHeader(GrpcHeaderNames.GRPC_MESSAGE, Utils.utf8PercentEncode(msg))
+        .end();
+      return;
+    }
+
     io.vertx.core.internal.ContextInternal context = ((HttpServerRequestInternal) httpRequest).context();
 
     String path = httpRequest.path();

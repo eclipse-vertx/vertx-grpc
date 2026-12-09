@@ -12,6 +12,7 @@ package io.vertx.grpc.common.impl;
 
 import io.vertx.core.buffer.Buffer;
 import io.vertx.grpc.common.GrpcMessage;
+import io.vertx.grpc.common.InvalidMessageCompressedFlagException;
 import io.vertx.grpc.common.MessageSizeOverflowException;
 import io.vertx.grpc.common.WireFormat;
 
@@ -93,11 +94,7 @@ public class Http2GrpcMessageDeframer implements GrpcMessageDeframer {
       return null;
     }
     boolean compressed = buffer.getByte(idx) == 1;
-    if (compressed && encoding == null) {
-      throw new UnsupportedOperationException("Handle me");
-    }
     Buffer payload = buffer.slice(idx + 5, (int) (idx + 5 + len));
-    GrpcMessage message = GrpcMessage.message(compressed ? encoding : "identity", format, payload);
     idx += 5 + (int) len;
     if (idx < buffer.length()) {
       if (idx > 0) {
@@ -106,6 +103,11 @@ public class Http2GrpcMessageDeframer implements GrpcMessageDeframer {
     } else {
       buffer = null;
     }
-    return message;
+
+    if (compressed && (encoding == null || encoding.equals(Utils.IDENTITY))) {
+      return new InvalidMessageCompressedFlagException(encoding);
+    }
+
+    return GrpcMessage.message(compressed ? encoding : Utils.IDENTITY, format, payload);
   }
 }
