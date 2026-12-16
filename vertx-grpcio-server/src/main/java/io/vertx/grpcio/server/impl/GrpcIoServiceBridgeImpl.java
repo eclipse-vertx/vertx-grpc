@@ -72,10 +72,9 @@ public class GrpcIoServiceBridgeImpl implements GrpcIoServiceBridge {
     if (!(schemaDesc instanceof ProtoServiceDescriptorSupplier)) {
       throw new IllegalArgumentException("Service definition must be a ProtoMethodDescriptorSupplier");
     }
+    // The file descriptor is not resolved here: doing so initializes the generated protobuf classes of the service,
+    // which is only needed when the descriptor is used, see descriptor()
     ProtoServiceDescriptorSupplier supplier = (ProtoServiceDescriptorSupplier) schemaDesc;
-    if(supplier.getFileDescriptor() == null) {
-      throw new IllegalArgumentException("Service definition must have a FileDescriptor");
-    }
 
     HashMap<String, ServiceMethodHandler<?, ?>> handlers = new HashMap<>();
     serviceDef
@@ -98,6 +97,9 @@ public class GrpcIoServiceBridgeImpl implements GrpcIoServiceBridge {
 
   @Override
   public Descriptors.ServiceDescriptor descriptor() {
+    if (protoServiceDescriptorSupplier.getFileDescriptor() == null) {
+      throw new IllegalStateException("Service definition must have a FileDescriptor");
+    }
     return protoServiceDescriptorSupplier.getServiceDescriptor();
   }
 
