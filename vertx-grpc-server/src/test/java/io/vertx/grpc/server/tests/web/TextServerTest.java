@@ -15,13 +15,25 @@ import com.google.protobuf.Message;
 import io.vertx.core.MultiMap;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpHeaders;
+import io.vertx.core.http.HttpMethod;
+import io.vertx.ext.unit.TestContext;
+import io.vertx.grpc.common.GrpcHeaderNames;
+import io.vertx.grpc.common.GrpcStatus;
+import io.vertx.tests.server.grpc.web.EchoRequest;
+import io.vertx.tests.server.grpc.web.EchoResponse;
+import org.junit.Test;
 
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.List;
+import java.util.Random;
+import java.util.concurrent.ThreadLocalRandom;
 
 import static io.vertx.core.http.HttpHeaders.ACCEPT;
 import static io.vertx.core.http.HttpHeaders.CONTENT_TYPE;
 import static io.vertx.grpc.common.GrpcMediaType.GRPC_WEB_TEXT;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 /**
  * Tests for gRPC-Web server using the text (base64) protocol.
@@ -63,5 +75,99 @@ public class TextServerTest extends ServerTestBase {
       res.appendBytes(DECODER.decode(block));
     }
     return res;
+  }
+
+  @Test
+  public void testInvalidBase64(TestContext should) {
+    httpClient.request(HttpMethod.POST, TEST_SERVICE + "/UnaryCall").compose(req -> {
+      req.headers().addAll(requestHeaders());
+      Buffer text = encode(EchoRequest.newBuilder().setPayload("foobar").build());
+      // Not a base64 character
+      text.setByte(text.length() / 2, (byte) '!');
+      return req.send(text).compose(response -> response.body().map(response));
+    }).onComplete(should.asyncAssertSuccess(response -> {
+      should.verify(v -> {
+        assertEquals(200, response.statusCode());
+        assertEquals("" + GrpcStatus.CANCELLED, response.getHeader(GrpcHeaderNames.GRPC_STATUS));
+        assertEquals(0, response.body().result().length());
+      });
+    }));
+  }
+
+  @Test
+  public void testMissingFinalPadding(TestContext should) {
+    String payload = "foo";
+    httpClient.request(HttpMethod.POST, TEST_SERVICE + "/UnaryCall").compose(req -> {
+      req.headers().addAll(requestHeaders());
+      String text = encode(EchoRequest.newBuilder().setPayload(payload).build()).toString();
+      assertTrue(text.endsWith("=="));
+      return req.send(text.substring(0, text.length() - 2)).compose(response -> response.body().map(response));
+    }).onComplete(should.asyncAssertSuccess(response -> should.verify(v -> {
+      assertEquals(200, response.statusCode());
+
+      Buffer body = decodeBody(response.body().result());
+      int pos = 0;
+
+      Buffer prefix = body.getBuffer(pos, PREFIX_SIZE);
+      assertEquals(0x00, prefix.getUnsignedByte(0)); // Uncompressed message
+      int len = prefix.getInt(1);
+      pos += PREFIX_SIZE;
+
+      EchoResponse echoResponse = parseEchoResponse(body.getBuffer(pos, pos + len));
+      assertEquals(payload, echoResponse.getPayload());
+      pos += len;
+
+      Buffer trailer = body.getBuffer(pos, body.length());
+      assertEquals(0x80, trailer.getUnsignedByte(0)); // Uncompressed trailer
+      len = trailer.getInt(1);
+      assertEquals(STATUS_OK, trailer.getBuffer(PREFIX_SIZE, PREFIX_SIZE + len).toString());
+    })));
+  }
+
+  @Test
+  public void testWhitespace(TestContext should) {
+    Random rnd = ThreadLocalRandom.current();
+    List<String> payloads = Arrays.asList("foo", "barbaz", "x".repeat(1024), "");
+    List<String> whitespaces = Arrays.asList("\r\n", "\n", " ", "\t");
+    httpClient.request(HttpMethod.POST, TEST_SERVICE + "/ConcatCall").compose(req -> {
+      req.setChunked(true);
+      req.headers().addAll(requestHeaders());
+      Buffer buffer = Buffer.buffer();
+      for (String payload : payloads) {
+        Buffer text = encode(EchoRequest.newBuilder().setPayload(payload).build());
+        // Whitespace every 7 characters, so that it does not fall on the boundaries of the 4 characters groups
+        for (int pos = 0; pos < text.length(); pos += 7) {
+          buffer.appendBuffer(text, pos, Math.min(7, text.length() - pos));
+          buffer.appendString(whitespaces.get(rnd.nextInt(whitespaces.size())));
+        }
+      }
+      // Make sure the server will get blocks of arbitrary size
+      int length = buffer.length();
+      for (int pos = 0, written; pos < length; pos += written) {
+        written = Math.min(length - pos, 1 + rnd.nextInt(64));
+        req.write(buffer.getBuffer(pos, pos + written));
+      }
+      req.end();
+      return req.response().compose(response -> response.body().map(response));
+    }).onComplete(should.asyncAssertSuccess(response -> should.verify(v -> {
+      assertEquals(200, response.statusCode());
+
+      Buffer body = decodeBody(response.body().result());
+      int pos = 0;
+
+      Buffer prefix = body.getBuffer(pos, PREFIX_SIZE);
+      assertEquals(0x00, prefix.getUnsignedByte(0)); // Uncompressed message
+      int len = prefix.getInt(1);
+      pos += PREFIX_SIZE;
+
+      EchoResponse echoResponse = parseEchoResponse(body.getBuffer(pos, pos + len));
+      assertEquals(String.join("", payloads), echoResponse.getPayload());
+      pos += len;
+
+      Buffer trailer = body.getBuffer(pos, body.length());
+      assertEquals(0x80, trailer.getUnsignedByte(0)); // Uncompressed trailer
+      len = trailer.getInt(1);
+      assertEquals(STATUS_OK, trailer.getBuffer(PREFIX_SIZE, PREFIX_SIZE + len).toString());
+    })));
   }
 }
