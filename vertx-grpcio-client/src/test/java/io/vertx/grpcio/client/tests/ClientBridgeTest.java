@@ -41,6 +41,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -690,5 +691,210 @@ public class ClientBridgeTest extends ClientTest {
       }
     });
     sink.onNext(Request.newBuilder().setName("item").build());
+  }
+
+  private static final Metadata.Key<String> AUTHORIZATION = Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER);
+
+  private ServerBuilder<?> serverExpectingToken(TestContext should, AtomicInteger calls) {
+    return ServerBuilder.forPort(port).intercept(new ServerInterceptor() {
+      @Override
+      public <ReqT, RespT> ServerCall.Listener<ReqT> interceptCall(ServerCall<ReqT, RespT> call, Metadata headers, ServerCallHandler<ReqT, RespT> next) {
+        calls.incrementAndGet();
+        should.assertEquals("Bearer the-token", headers.get(AUTHORIZATION));
+        return next.startCall(call, headers);
+      }
+    });
+  }
+
+  private static Metadata tokenHeaders() {
+    Metadata headers = new Metadata();
+    headers.put(AUTHORIZATION, "Bearer the-token");
+    return headers;
+  }
+
+  @Test
+  public void testCallCredentials(TestContext should) throws Exception {
+    testUnaryCallCredentials(should, false);
+  }
+
+  @Test
+  public void testCallCredentialsFailure(TestContext should) throws Exception {
+    testUnaryCallCredentials(should, true);
+  }
+
+  private void testUnaryCallCredentials(TestContext should, boolean fail) throws Exception {
+    AtomicInteger calls = new AtomicInteger();
+    startServer(new TestServiceGrpc.TestServiceImplBase() {
+      @Override
+      public void unary(Request request, StreamObserver<Reply> responseObserver) {
+        responseObserver.onNext(Reply.newBuilder().setMessage("Hello " + request.getName()).build());
+        responseObserver.onCompleted();
+      }
+    }, serverExpectingToken(should, calls));
+
+    CallCredentials credentials = new CallCredentials() {
+      @Override
+      public void applyRequestMetadata(RequestInfo requestInfo, Executor appExecutor, MetadataApplier applier) {
+        should.assertEquals("localhost:" + port, requestInfo.getAuthority());
+        should.assertEquals(SecurityLevel.NONE, requestInfo.getSecurityLevel());
+        should.assertEquals("Unary", requestInfo.getMethodDescriptor().getBareMethodName());
+        appExecutor.execute(() -> {
+          if (fail) {
+            applier.fail(Status.UNAUTHENTICATED.withDescription("no token"));
+          } else {
+            applier.apply(tokenHeaders());
+          }
+        });
+      }
+    };
+
+    try {
+      Reply reply = unaryWithCredentials(credentials);
+      should.assertFalse(fail);
+      should.assertEquals("Hello Julien", reply.getMessage());
+    } catch (StatusRuntimeException e) {
+      should.assertTrue(fail);
+      should.assertEquals(Status.Code.UNAUTHENTICATED, e.getStatus().getCode());
+      should.assertEquals("no token", e.getStatus().getDescription());
+    }
+    should.assertEquals(fail ? 0 : 1, calls.get());
+  }
+
+  private Reply unaryWithCredentials(CallCredentials credentials) {
+    client = GrpcIoClient.client(vertx);
+    GrpcIoClientChannel channel = new GrpcIoClientChannel(client, SocketAddress.inetSocketAddress(port, "localhost"));
+    return TestServiceGrpc.newBlockingStub(channel)
+      .withCallCredentials(credentials)
+      .unary(Request.newBuilder().setName("Julien").build());
+  }
+
+  @Test
+  public void testCallCredentialsFailureStatusIsNotReportedAsUnavailable(TestContext should) throws Exception {
+    AtomicInteger calls = new AtomicInteger();
+    startServer(new TestServiceGrpc.TestServiceImplBase() {
+    }, serverExpectingToken(should, calls));
+
+    // Neither the status used for connection failures nor the one used when credentials throw
+    CallCredentials failing = new CallCredentials() {
+      @Override
+      public void applyRequestMetadata(RequestInfo requestInfo, Executor appExecutor, MetadataApplier applier) {
+        applier.fail(Status.PERMISSION_DENIED.withDescription("not allowed"));
+      }
+    };
+    try {
+      unaryWithCredentials(failing);
+      should.fail();
+    } catch (StatusRuntimeException e) {
+      should.assertEquals(Status.Code.PERMISSION_DENIED, e.getStatus().getCode());
+      should.assertEquals("not allowed", e.getStatus().getDescription());
+    }
+    should.assertEquals(0, calls.get());
+  }
+
+  @Test
+  public void testCallCredentialsWithConnectionFailure(TestContext should) {
+    // No server is started
+    CallCredentials credentials = new CallCredentials() {
+      @Override
+      public void applyRequestMetadata(RequestInfo requestInfo, Executor appExecutor, MetadataApplier applier) {
+        applier.apply(tokenHeaders());
+      }
+    };
+    try {
+      unaryWithCredentials(credentials);
+      should.fail();
+    } catch (StatusRuntimeException e) {
+      should.assertEquals(Status.Code.UNAVAILABLE, e.getStatus().getCode());
+    }
+  }
+
+  @Test
+  public void testCallCredentialsThrowing(TestContext should) throws Exception {
+    AtomicInteger calls = new AtomicInteger();
+    startServer(new TestServiceGrpc.TestServiceImplBase() {
+    }, serverExpectingToken(should, calls));
+
+    CallCredentials throwing = new CallCredentials() {
+      @Override
+      public void applyRequestMetadata(RequestInfo requestInfo, Executor appExecutor, MetadataApplier applier) {
+        throw new IllegalStateException("broken");
+      }
+    };
+    try {
+      unaryWithCredentials(throwing);
+      should.fail();
+    } catch (StatusRuntimeException e) {
+      should.assertEquals(Status.Code.UNAUTHENTICATED, e.getStatus().getCode());
+      should.assertEquals("broken", e.getStatus().getCause().getMessage());
+    }
+    should.assertEquals(0, calls.get());
+  }
+
+  @Test
+  public void testCallCredentialsAppliedLaterOnWorker(TestContext should) throws Exception {
+    List<String> expected = IntStream.range(0, NUM_ITEMS).mapToObj(val -> "the-value-" + val).collect(Collectors.toList());
+    AtomicInteger calls = new AtomicInteger();
+    startServer(new TestServiceGrpc.TestServiceImplBase() {
+      @Override
+      public StreamObserver<Request> sink(StreamObserver<Empty> responseObserver) {
+        return new StreamObserver<Request>() {
+          final List<String> items = new ArrayList<>();
+          @Override
+          public void onNext(Request item) {
+            items.add(item.getName());
+          }
+          @Override
+          public void onError(Throwable t) {
+            should.fail(t);
+          }
+          @Override
+          public void onCompleted() {
+            should.assertEquals(expected, items);
+            responseObserver.onNext(Empty.getDefaultInstance());
+            responseObserver.onCompleted();
+          }
+        };
+      }
+    }, serverExpectingToken(should, calls));
+
+    client = GrpcIoClient.client(vertx);
+    GrpcIoClientChannel channel = new GrpcIoClientChannel(client, SocketAddress.inetSocketAddress(port, "localhost"));
+
+    CallCredentials slow = new CallCredentials() {
+      @Override
+      public void applyRequestMetadata(RequestInfo requestInfo, Executor appExecutor, MetadataApplier applier) {
+        appExecutor.execute(() -> {
+          // A token fetch that blocks, it must not run on the event loop
+          should.assertFalse(io.vertx.core.Context.isOnEventLoopThread());
+          try {
+            Thread.sleep(100);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+          applier.apply(tokenHeaders());
+        });
+      }
+    };
+
+    Async test = should.async();
+    StreamObserver<Request> items = TestServiceGrpc.newStub(channel).withCallCredentials(slow).sink(new StreamObserver<>() {
+      @Override
+      public void onNext(Empty value) {
+      }
+      @Override
+      public void onError(Throwable t) {
+        should.fail(t);
+      }
+      @Override
+      public void onCompleted() {
+        should.assertEquals(1, calls.get());
+        test.complete();
+      }
+    });
+    // Sent before the credentials are applied
+    for (String item : expected) {
+      items.onNext(Request.newBuilder().setName(item).build());
+    }
+    items.onCompleted();
   }
 }
