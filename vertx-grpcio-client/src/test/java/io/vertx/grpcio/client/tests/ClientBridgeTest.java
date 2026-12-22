@@ -714,6 +714,15 @@ public class ClientBridgeTest extends ClientTest {
 
   @Test
   public void testCallCredentials(TestContext should) throws Exception {
+    testUnaryCallCredentials(should, false);
+  }
+
+  @Test
+  public void testCallCredentialsFailure(TestContext should) throws Exception {
+    testUnaryCallCredentials(should, true);
+  }
+
+  private void testUnaryCallCredentials(TestContext should, boolean fail) throws Exception {
     AtomicInteger calls = new AtomicInteger();
     startServer(new TestServiceGrpc.TestServiceImplBase() {
       @Override
@@ -723,47 +732,87 @@ public class ClientBridgeTest extends ClientTest {
       }
     }, serverExpectingToken(should, calls));
 
-    client = GrpcIoClient.client(vertx);
-    GrpcIoClientChannel channel = new GrpcIoClientChannel(client, SocketAddress.inetSocketAddress(port, "localhost"));
-
     CallCredentials credentials = new CallCredentials() {
       @Override
       public void applyRequestMetadata(RequestInfo requestInfo, Executor appExecutor, MetadataApplier applier) {
         should.assertEquals("localhost:" + port, requestInfo.getAuthority());
         should.assertEquals(SecurityLevel.NONE, requestInfo.getSecurityLevel());
         should.assertEquals("Unary", requestInfo.getMethodDescriptor().getBareMethodName());
-        appExecutor.execute(() -> applier.apply(tokenHeaders()));
+        appExecutor.execute(() -> {
+          if (fail) {
+            applier.fail(Status.UNAUTHENTICATED.withDescription("no token"));
+          } else {
+            applier.apply(tokenHeaders());
+          }
+        });
       }
     };
 
-    TestServiceGrpc.TestServiceBlockingStub stub = TestServiceGrpc.newBlockingStub(channel).withCallCredentials(credentials);
-    Reply reply = stub.unary(Request.newBuilder().setName("Julien").build());
-    should.assertEquals("Hello Julien", reply.getMessage());
-    should.assertEquals(1, calls.get());
+    try {
+      Reply reply = unaryWithCredentials(credentials);
+      should.assertFalse(fail);
+      should.assertEquals("Hello Julien", reply.getMessage());
+    } catch (StatusRuntimeException e) {
+      should.assertTrue(fail);
+      should.assertEquals(Status.Code.UNAUTHENTICATED, e.getStatus().getCode());
+      should.assertEquals("no token", e.getStatus().getDescription());
+    }
+    should.assertEquals(fail ? 0 : 1, calls.get());
+  }
+
+  private Reply unaryWithCredentials(CallCredentials credentials) {
+    client = GrpcIoClient.client(vertx);
+    GrpcIoClientChannel channel = new GrpcIoClientChannel(client, SocketAddress.inetSocketAddress(port, "localhost"));
+    return TestServiceGrpc.newBlockingStub(channel)
+      .withCallCredentials(credentials)
+      .unary(Request.newBuilder().setName("Julien").build());
   }
 
   @Test
-  public void testCallCredentialsFailure(TestContext should) throws Exception {
+  public void testCallCredentialsFailureStatusIsNotReportedAsUnavailable(TestContext should) throws Exception {
     AtomicInteger calls = new AtomicInteger();
     startServer(new TestServiceGrpc.TestServiceImplBase() {
     }, serverExpectingToken(should, calls));
 
-    client = GrpcIoClient.client(vertx);
-    GrpcIoClientChannel channel = new GrpcIoClientChannel(client, SocketAddress.inetSocketAddress(port, "localhost"));
-
+    // Neither the status used for connection failures nor the one used when credentials throw
     CallCredentials failing = new CallCredentials() {
       @Override
       public void applyRequestMetadata(RequestInfo requestInfo, Executor appExecutor, MetadataApplier applier) {
-        applier.fail(Status.UNAUTHENTICATED.withDescription("no token"));
+        applier.fail(Status.PERMISSION_DENIED.withDescription("not allowed"));
       }
     };
     try {
-      TestServiceGrpc.newBlockingStub(channel).withCallCredentials(failing).unary(Request.newBuilder().setName("Julien").build());
+      unaryWithCredentials(failing);
       should.fail();
     } catch (StatusRuntimeException e) {
-      should.assertEquals(Status.Code.UNAUTHENTICATED, e.getStatus().getCode());
-      should.assertEquals("no token", e.getStatus().getDescription());
+      should.assertEquals(Status.Code.PERMISSION_DENIED, e.getStatus().getCode());
+      should.assertEquals("not allowed", e.getStatus().getDescription());
     }
+    should.assertEquals(0, calls.get());
+  }
+
+  @Test
+  public void testCallCredentialsWithConnectionFailure(TestContext should) {
+    // No server is started
+    CallCredentials credentials = new CallCredentials() {
+      @Override
+      public void applyRequestMetadata(RequestInfo requestInfo, Executor appExecutor, MetadataApplier applier) {
+        applier.apply(tokenHeaders());
+      }
+    };
+    try {
+      unaryWithCredentials(credentials);
+      should.fail();
+    } catch (StatusRuntimeException e) {
+      should.assertEquals(Status.Code.UNAVAILABLE, e.getStatus().getCode());
+    }
+  }
+
+  @Test
+  public void testCallCredentialsThrowing(TestContext should) throws Exception {
+    AtomicInteger calls = new AtomicInteger();
+    startServer(new TestServiceGrpc.TestServiceImplBase() {
+    }, serverExpectingToken(should, calls));
 
     CallCredentials throwing = new CallCredentials() {
       @Override
@@ -772,13 +821,12 @@ public class ClientBridgeTest extends ClientTest {
       }
     };
     try {
-      TestServiceGrpc.newBlockingStub(channel).withCallCredentials(throwing).unary(Request.newBuilder().setName("Julien").build());
+      unaryWithCredentials(throwing);
       should.fail();
     } catch (StatusRuntimeException e) {
       should.assertEquals(Status.Code.UNAUTHENTICATED, e.getStatus().getCode());
       should.assertEquals("broken", e.getStatus().getCause().getMessage());
     }
-
     should.assertEquals(0, calls.get());
   }
 

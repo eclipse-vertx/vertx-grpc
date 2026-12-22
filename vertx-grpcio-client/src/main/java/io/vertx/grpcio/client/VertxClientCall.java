@@ -248,7 +248,11 @@ class VertxClientCall<RequestT, ResponseT> extends ClientCall<RequestT, Response
         applier.fail(Status.UNAUTHENTICATED.withDescription("Credentials should use fail() instead of throwing exceptions").withCause(t));
       }
     }
-    return promise.future().onFailure(err -> request.cancel());
+    return promise.future().andThen(ar -> {
+      if (ar.failed()) {
+        request.cancel();
+      }
+    });
   }
 
   private void doClose(Status status, Metadata trailers) {
